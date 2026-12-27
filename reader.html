@@ -8,6 +8,7 @@
   // Set before first paint so the page never flashes the wrong theme.
   document.documentElement.dataset.theme = localStorage.getItem("swift_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 </script>
+<link rel="stylesheet" href="assets/theme.css">
 <link rel="stylesheet" href="assets/reader.css">
 </head>
 <body>

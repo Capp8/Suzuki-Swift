@@ -64,7 +64,10 @@ async function init() {
     const other = same.find(x => x.lang === lSel.value) || same.find(x => x.lang === "en");
     updateModels(lSel.value, other ? other.id : null, curT, "push");
   };
+  // ?q= comes from the search box on the home page.
+  $("qBox").value = params.get("q") || "";
   updateModels(lSel.value, startManual ? startManual.id : null, params.get("t"), "replace");
+  if ($("qBox").value) toggleNav(true);
 }
 function updateModels(lang, preferredId, topic, nav) {
   const mSel = document.getElementById("mSel");
