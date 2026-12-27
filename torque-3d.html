@@ -3,13 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="preload" as="image" href="assets/car/s33.webp">
 <title>3D torque map - Suzuki Swift K12B</title>
 <script>
   // Set before first paint so the page never flashes the wrong theme.
   document.documentElement.dataset.theme = localStorage.getItem("swift_theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-  window.ModelViewerElement = { meshoptDecoderLocation: "assets/meshopt_decoder.js" };
 </script>
-<script type="module" src="assets/model-viewer.min.js"></script>
 <link rel="stylesheet" href="assets/theme.css">
 <link rel="stylesheet" href="assets/torque.css">
 </head>
@@ -20,28 +19,22 @@
   <button class="btn" id="themeBtn" aria-label="Switch between light and dark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
 </header>
 <div class="layout">
-  <div class="stage">
-    <model-viewer id="car" src="swift-zc72s.glb" alt="3D model of a Suzuki Swift ZC72S" camera-controls touch-action="pan-y" interaction-prompt="none" shadow-intensity="1" exposure="1.1" camera-orbit="-35deg 75deg auto" min-camera-orbit="auto 0deg 0.6m" max-camera-orbit="auto 180deg 5m"></model-viewer>
+  <div class="stage" id="stage">
+    <div class="photo" id="photo">
+      <canvas id="car" role="img" aria-label="Suzuki Swift ZC72S, drag to turn it"></canvas>
+      <svg id="lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div id="pins"></div>
+    </div>
     <div class="stage-tools">
       <button class="btn" id="resetBtn" hidden>Whole car</button>
       <button class="btn" id="flipBtn" aria-pressed="false">Underside</button>
-      <details id="viewMenu">
-        <summary class="btn">View</summary>
-        <div class="menu">
-          <label>Model detail<select id="qualityPick">
-            <option value="swift-zc72s.glb">Fast (5 MB)</option>
-            <option value="swift-great.glb">Great (12 MB)</option>
-            <option value="swift-full.glb">Original (43 MB)</option>
-          </select></label>
-          <label>Background<select id="bgPick">
-            <option value="plain">Plain</option>
-            <option value="grid">Blueprint</option>
-            <option value="road">Road</option>
-          </select></label>
-        </div>
-      </details>
     </div>
-    <p id="coords" hidden></p>
+    <div id="callout" hidden></div>
+    <div class="turn" id="turn">
+      <button class="btn" id="leftBtn" aria-label="Turn left"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <span>Drag to turn</span>
+      <button class="btn" id="rightBtn" aria-label="Turn right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
   </div>
   <aside aria-label="Torque specs">
     <div class="panel-top">
