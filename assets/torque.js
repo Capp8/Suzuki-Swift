@@ -37,7 +37,7 @@ const BOLTS = [
 const FRAMES = 36, HOME = "s33";
 const $ = id => document.getElementById(id), canvas = $("car"), ctx = canvas.getContext("2d");
 const params = new URLSearchParams(location.search);
-const manual = (params.get("m") || "aenap70a").toLowerCase(), topic = params.get("t") || "";
+const manual = (params.get("m") || (UI_LANG === "it" ? "aitap70a" : "aenap70a")).toLowerCase(), topic = params.get("t") || "";
 let specs = [], area = null, onlyTopic = false, selected = null;
 
 function el(tag, cls, text) {
@@ -114,7 +114,7 @@ function addLabels(items) {
     group.sort((a, b) => a.p[1] - b.p[1]);
     const labels = group.map(({ s }) => {
       const l = el("button", "label " + side + (s === selected ? " on" : ""));
-      l.append(el("b", "", s.nm + " N·m"), el("span", "", s.part));
+      l.append(el("b", "", s.nm + " N·m"), el("span", "", s.name));
       l.onclick = () => select(s);
       $("pins").append(l);
       return l;
@@ -145,15 +145,15 @@ function drawCallout() {
   if (c.hidden) return;
   if (selected) {
     const x = el("button", "close", "×");
-    x.setAttribute("aria-label", "Close");
+    x.setAttribute("aria-label", t("Close"));
     x.onclick = () => { selected = null; draw(); };
     c.append(x, ...card(selected).childNodes);
     return;
   }
-  c.append(el("strong", "", area.name));
+  c.append(el("strong", "", t(area.name)));
   items.forEach(s => {
     const b = el("button", "row");
-    b.append(el("span", "", s.part), el("b", "", s.staged ? "in steps" : s.nm + " N·m"));
+    b.append(el("span", "", s.name), el("b", "", s.staged ? t("in steps") : s.nm + " N·m"));
     b.onclick = () => select(s);
     c.append(b);
   });
@@ -165,12 +165,12 @@ function drawPins() {
   const close = !isSpin(shot), below = shot.startsWith("under");
   const bolts = area ? specs.filter(s => s.area === area && s.bolt) : [];
   if (bolts.length) {
-    bolts.forEach(s => addPin("bolt", s.part, s.bolt.pos, close ? false : area.under, s === selected, () => select(s)));
+    bolts.forEach(s => addPin("bolt", s.name, s.bolt.pos, close ? false : area.under, s === selected, () => select(s)));
     if (close) addLabels(bolts);
     return;
   }
   AREAS.forEach(a => {
-    if (area ? a === area : !close || !!a.under === below) addPin("spot", a.name, a.pos, a.under, a === area, () => openArea(a));
+    if (area ? a === area : !close || !!a.under === below) addPin("spot", t(a.name), a.pos, a.under, a === area, () => openArea(a));
   });
 }
 function openArea(a) {
@@ -191,18 +191,18 @@ function select(s, scroll = true) {
 }
 function card(s) {
   const c = el("div", "spec" + (s === selected ? " on" : ""));
-  c.append(el("div", "name", s.part));
+  c.append(el("div", "name", s.name));
   // Staged tightening reads "20 N·m → 40 N·m → +60° (same in kgf-m, same in lbf-ft)".
   if (s.staged) c.append(el("div", "value staged", s.nm.replace(/\s*\([^)]*\)/g, "")), el("div", "units", [...s.nm.matchAll(/\(([^)]*)\)/g)].map(m => m[1]).join(" → ")));
   else c.append(el("div", "value", s.nm + " N·m"), el("div", "units", `${s.lbft} lbf-ft, ${s.kgfm} kgf-m`));
-  if (s.part === "Filter cap" && s.lbft === "1.5") c.append(el("div", "special", "The manual prints 1.5 lbf-ft here, which does not match 18 N·m (about 13 lbf-ft)."));
-  if (s.special) c.append(el("div", "special", "Special procedure: follow the manual page, not this value alone."));
-  if (s.bolt?.tip) c.append(el("div", "tip", s.bolt.tip));
-  const row = el("div", "actions"), a = el("a", "", "Open procedure");
+  if (s.part === "Filter cap" && s.lbft === "1.5") c.append(el("div", "special", t("The manual prints 1.5 lbf-ft here, which does not match 18 N·m (about 13 lbf-ft).")));
+  if (s.special) c.append(el("div", "special", t("Special procedure: follow the manual page, not this value alone.")));
+  if (s.bolt?.tip) c.append(el("div", "tip", t(s.bolt.tip)));
+  const row = el("div", "actions"), a = el("a", "", t("Open procedure"));
   a.href = linkTo(s.see);
   row.append(a);
   if (s !== selected) {
-    const b = el("button", "", "Show on car");
+    const b = el("button", "", t("Show on car"));
     b.onclick = () => select(s);
     row.append(b);
   }
@@ -211,45 +211,48 @@ function card(s) {
 }
 function draw() {
   const q = $("qBox").value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), list = $("list");
-  const shown = specs.filter(s => (!area || s.area === area) && (!onlyTopic || s.fromTopic) && words.every(w => (s.part + " " + s.section).toLowerCase().includes(w)));
+  const shown = specs.filter(s => (!area || s.area === area) && (!onlyTopic || s.fromTopic) && words.every(w => (s.name + " " + s.part + " " + s.sectionName + " " + s.section).toLowerCase().includes(w)));
   list.replaceChildren();
   $("filter").hidden = !area && !onlyTopic;
-  $("filterName").textContent = onlyTopic ? "From the procedure you were reading" : area ? area.name : "";
+  $("filterName").textContent = onlyTopic ? t("From the procedure you were reading") : area ? t(area.name) : "";
   $("resetBtn").hidden = !area;
   document.body.classList.toggle("open", !!area);
   if (!area && !onlyTopic && !q) {
     AREAS.forEach(a => {
-      const b = el("button", "area", a.name);
-      b.append(el("small", "", specs.filter(s => s.area === a).length + " specs"));
+      const b = el("button", "area", t(a.name));
+      b.append(el("small", "", t("{n} specs", { n: specs.filter(s => s.area === a).length })));
       b.onclick = () => openArea(a);
       list.append(b);
     });
   } else {
     let last = "";
     shown.forEach(s => {
-      if (s.section !== last) list.append(el("h2", "", last = s.section));
+      if (s.section !== last) { last = s.section; list.append(el("h2", "", s.sectionName)); }
       list.append(card(s));
     });
-    if (!shown.length) list.append(el("p", "empty", "No torque spec matches. Try a shorter word, or open the manual for this part."));
+    if (!shown.length) list.append(el("p", "empty", t("No torque spec matches. Try a shorter word, or open the manual for this part.")));
   }
   drawPins();
   drawCallout();
 }
 
-fetch("torques.json").then(r => r.json()).then(all => {
-  specs = all.map(s => {
+// Part names in the language of the manual the reader came from.
+const names = isK12 && !manual.startsWith("aen") ? fetch("torque-names.json").then(r => r.json()).catch(() => ({})) : {};
+Promise.all([fetch("torques.json").then(r => r.json()), names, fetch("manuals.json").then(r => r.json()).catch(() => [])]).then(([all, translated, manuals]) => {
+  const local = translated[manuals.find(m => m.id === manual)?.lang];
+  specs = all.map((s, i) => {
     const code = s.section.split(" - ")[0];
-    return { ...s, area: areaOf(code), bolt: BOLTS.find(b => b.code === code && b.part === s.part), fromTopic: !!topic && [s.see, s.file].some(x => pageId(x).slice(8, 15) === topic.slice(8, 15)) };
+    return { ...s, name: local?.parts[i] || s.part, sectionName: local?.sections[code] || s.section, area: areaOf(code), bolt: BOLTS.find(b => b.code === code && b.part === s.part), fromTopic: !!topic && [s.see, s.file].some(x => pageId(x).slice(8, 15) === topic.slice(8, 15)) };
   });
   // Arriving from a procedure: start with the specs that procedure uses.
   onlyTopic = isK12 && specs.some(s => s.fromTopic);
   if (!topic) $("qBox").value = params.get("q") || "";
   draw();
-}).catch(() => $("list").replaceChildren(el("p", "empty", "The torque list did not load. Check your connection and reload the page.")));
+}).catch(() => $("list").replaceChildren(el("p", "empty", t("The torque list did not load. Check your connection and reload the page."))));
 
 $("backBtn").href = "reader.html?m=" + encodeURIComponent(manual) + (topic ? "&t=" + encodeURIComponent(topic) : "");
 if (!isK12) {
-  $("scope").textContent = "These values are for the K12B 1.2 L engine (AZG412), not the manual you came from. Check the torque in your own manual.";
+  $("scope").textContent = t("These values are for the K12B 1.2 L engine (AZG412), not the manual you came from. Check the torque in your own manual.");
   $("scope").classList.add("mismatch");
 }
 $("qBox").oninput = () => { if ($("qBox").value && area) { area = null; selected = null; show(HOME); } onlyTopic = false; draw(); };

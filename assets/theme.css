@@ -43,3 +43,7 @@ button { cursor: pointer; }
   .btn { min-height: 42px; min-width: 42px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
+@media (max-width: 480px) {
+  .topbar { gap: 6px; padding-left: 8px; padding-right: 8px; }
+  .topbar .btn { padding-left: 10px; padding-right: 10px; }
+}

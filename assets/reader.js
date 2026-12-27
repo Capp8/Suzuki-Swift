@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const mainEl = document.querySelector("main");
-let allManuals = [], curM = "", curT = "", curToc = [], curMode = "all", imgMap = {}, loadSeq = 0;
+let allManuals = [], curJob = "", curM = "", curT = "", curToc = [], curMode = "all", imgMap = {}, loadSeq = 0;
 function el(tag, cls, text) {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -30,7 +30,7 @@ function toggleSaved() {
 function showSaved() {
   const on = readList("swift_saved").some(x => isEntry(x, curM, pageId(curT)));
   $("saveBtn").setAttribute("aria-pressed", on);
-  $("saveBtn").querySelector(".lbl").textContent = on ? "Saved" : "Save";
+  $("saveBtn").querySelector(".lbl").textContent = t(on ? "Saved" : "Save");
 }
 function openEntry(x) {
   if (x.m === curM) return loadT(x.t);
@@ -53,6 +53,7 @@ async function init() {
   allManuals = await (await fetch("manuals.json")).json();
   try { imgMap = await (await fetch("assets/img-map.json")).json(); } catch(e) {}
   const params = new URLSearchParams(location.search);
+  curJob = params.get("job") || "";
   const startId = (params.get("m") || "").toLowerCase();
   const startManual = allManuals.find(x => x.id === startId);
   const lSel = document.getElementById("langSel");
@@ -90,7 +91,7 @@ const findTopic = id => curToc.flatMap(sec => sec.topics).find(t => t.id === id)
 // nav: "push" adds a history entry, "replace" rewrites the current one, "none" leaves it alone.
 function setUrl(nav) {
   if (nav === "none") return;
-  const url = `?m=${curM}` + (curT ? `&t=${encodeURIComponent(curT)}` : "");
+  const url = `?m=${curM}` + (curT ? `&t=${encodeURIComponent(curT)}` : curJob ? `&job=${curJob}` : "");
   if (nav === "push") {
     history.replaceState({ y: mainEl.scrollTop }, "");
     history.pushState(null, "", url);
@@ -108,12 +109,15 @@ async function loadM(id, topic, nav) {
   render();
   // Keep the same procedure open when switching edition. Translations share their numbering, but
   // other engines reuse the same number for different procedures, so there the title must match too.
-  let t = topic || "";
-  if (t && !/^Foreword/i.test(t)) t = id.toUpperCase() + t.slice(8);
-  const match = t && findTopic(pageId(t));
-  const sameModel = !prevM || t === topic || prevM.slice(3) === id.slice(3);
-  if (match && (sameModel || match.title === prevTitle)) return loadT(t, nav);
+  let tid = topic || "";
+  if (tid && !/^Foreword/i.test(tid)) tid = id.toUpperCase() + tid.slice(8);
+  const match = tid && findTopic(pageId(tid));
+  const sameModel = !prevM || tid === topic || prevM.slice(3) === id.slice(3);
+  if (match && (sameModel || match.title === prevTitle)) return loadT(tid, nav);
   curT = "";
+  const job = JOBS.find(x => x.id === curJob);
+  if (job) return showJob(job, nav);
+  curJob = "";
   setUrl(nav);
   showStart();
 }
@@ -123,7 +127,7 @@ function render() {
   if (curMode === "saved") {
     const list = readList("swift_saved").filter(x => !s || x.title.toLowerCase().includes(s));
     if (list.length) sb.append(...list.map(entryButton));
-    else sb.append(el("p", "empty", s ? "No saved procedure matches your search." : "Nothing saved yet. Open a procedure and press Save to find it here."));
+    else sb.append(el("p", "empty", t(s ? "No saved procedure matches your search." : "Nothing saved yet. Open a procedure and press Save to find it here.")));
     return;
   }
   curToc.forEach(sec => {
@@ -138,15 +142,142 @@ function render() {
     d.open = !!s || items.some(t => t.id === pageId(curT));
     sum.append(el("span", "code", code), el("span", "", name), el("span", "count", items.length));
     d.append(sum);
-    items.forEach(t => {
-      const b = el("button", "tbtn" + (t.id === pageId(curT) ? " active" : ""), t.title);
-      b.dataset.id = t.id;
-      b.onclick = () => loadT(t.id);
-      d.append(b);
-    });
+    items.forEach(t => d.append(topicButton(t)));
     sb.append(d);
   });
-  if (!sb.children.length) sb.append(el("p", "empty", s ? "No procedure title matches. Try a part name or a trouble code such as P0300." : "This manual has no entries here."));
+  if (s && curMode === "all") return moreResults(s);
+  if (!sb.children.length) sb.append(el("p", "empty", t(s ? "Nothing found. Try a part name or a trouble code such as P0300." : "This manual has no entries here.")));
+}
+function topicButton(topic) {
+  const b = el("button", "tbtn" + (topic.id === pageId(curT) ? " active" : ""), topic.title);
+  b.dataset.id = topic.id;
+  b.onclick = () => loadT(topic.id);
+  return b;
+}
+// Below the matching titles: pages for everyday words, then pages that only mention the words.
+let searchTimer = 0, searchSeq = 0;
+function moreResults(query) {
+  const sb = $("sb"), manual = curM, seq = ++searchSeq, status = el("p", "empty", t("Searching the text..."));
+  const current = () => seq === searchSeq && manual === curM && status.isConnected;
+  const inTitles = new Set([...sb.querySelectorAll(".tbtn")].map(b => b.dataset.id));
+  const group = title => { const g = el("section", "hits"); g.append(el("h2", "", t(title))); return g; };
+  sb.append(status);
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(async () => {
+    const pages = (await everydayPages(manual, query).catch(() => [])).map(findTopic).filter(x => x && !inTitles.has(x.id));
+    if (!current()) return;
+    if (pages.length) {
+      const g = group("Suggested");
+      pages.forEach(x => { inTitles.add(x.id); g.append(topicButton(x)); });
+      sb.prepend(g);
+    }
+    const { hits, more } = await searchText(manual, query, inTitles).catch(() => ({ hits: [] }));
+    if (!current()) return;
+    const shown = hits.map(h => ({ ...h, topic: findTopic(h.id) })).filter(h => h.topic);
+    if (shown.length) {
+      const g = group("Found in the text");
+      shown.forEach(h => {
+        const b = topicButton(h.topic);
+        b.append(el("small", "", h.snippet));
+        b.onclick = () => loadT(h.id).then(() => markWords(query));
+        g.append(b);
+      });
+      if (more) g.append(el("p", "empty", t("Showing the first {n}. Add a word to narrow it down.", { n: hits.length })));
+      status.replaceWith(g);
+    } else if (sb.children.length > 1) status.remove();
+    else status.textContent = t("Nothing found. Try a part name or a trouble code such as P0300.");
+  }, 250);
+}
+// Marks the searched words in the open page, without touching its markup.
+function markWords(query) {
+  if (!window.Highlight) return;
+  const ranges = [], words = plain(query).split(/\s+/).filter(w => w.length > 1), walk = document.createTreeWalker($("content"), NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const low = flat(walk.currentNode.data);
+    words.forEach(w => {
+      for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) {
+        const r = new Range();
+        r.setStart(walk.currentNode, i);
+        r.setEnd(walk.currentNode, i + w.length);
+        ranges.push(r);
+      }
+    });
+  }
+  CSS.highlights.set("found", new Highlight(...ranges));
+  ranges[0]?.startContainer.parentElement.scrollIntoView({ block: "center" });
+}
+// One page per common job: quantities, torques and tools read from the manual's own procedures.
+async function showJob(job, nav = "push") {
+  const seq = ++loadSeq, manual = curM, box = el("div", "start job");
+  curT = "";
+  curJob = job.id;
+  setUrl(nav);
+  toggleNav(false);
+  $("pageHead").hidden = $("pager").hidden = true;
+  $("content").replaceChildren(el("p", "", t("Loading...")));
+  document.title = `${t(job.name)} - Suzuki Swift`;
+  const ids = await jobPages(manual, job).catch(() => []), pages = await Promise.all(ids.map(id => getPage(manual, id).catch(() => "")));
+  if (seq !== loadSeq) return;
+  const topics = ids.map(findTopic).filter(Boolean), quantities = [], torques = new Map(), tools = new Map();
+  const clean = s => s.replace(/[\s\u00a0]+/g, " ").replace(/ ([:,)])/g, "$1").replace(/\( /g, "(").trim();
+  pages.forEach((html, i) => {
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    doc.querySelectorAll(".spec-sdm").forEach(x => {
+      const title = clean(x.querySelector(".sdm-title")?.textContent || ""), rows = [...x.querySelectorAll(".sdm1")].map(r => clean(r.textContent)).filter(Boolean);
+      if (rows.length && !quantities.some(q => q.title === title && q.rows.join() === rows.join())) quantities.push({ title, rows });
+    });
+    doc.querySelectorAll(".torque").forEach(x => {
+      x.querySelector(".title")?.remove();
+      let text = "";
+      const add = () => {
+        const m = clean(text).match(/^(.+?)\s*(?:\(\s*\w+\s*\))?\s*:\s*(.*\d.*)$/);
+        if (m && !torques.has(m[1] + m[2])) torques.set(m[1] + m[2], { part: m[1], value: m[2], page: ids[i] });
+        text = "";
+      };
+      [...x.childNodes].forEach(function read(n) {
+        if (n.nodeName === "A" && /^T\w+$/.test(n.getAttribute("name") || "")) add();
+        if (n.nodeType === 3) text += n.data; else n.childNodes.forEach(read);
+      });
+      add();
+    });
+    doc.querySelectorAll(".toollink").forEach(a => { const num = a.getAttribute("href").match(/'([^']+)'/)?.[1]; if (num) tools.set(num, clean(a.textContent)); });
+  });
+  box.append(el("h1", "", t(job.name)), el("p", "", t(topics.length ? "Everything for this job, collected from the manual. Read the full procedure before you start." : "This manual has no procedure for this job.")));
+  const list = el("div", "chapters");
+  topics.forEach(x => { const b = el("button", "", x.title); b.onclick = () => loadT(x.id); list.append(b); });
+  if (topics.length) box.append(el("h2", "", t("Procedures")), list);
+  if (torques.size) {
+    const table = el("div", "torque-list");
+    torques.forEach(({ part, value, page }) => {
+      const row = el("button"), special = part.endsWith("*"), m = value.match(/^([\d.,]+ ?N·m)\s*(\(.*\))?$/);
+      row.append(el("span", "", part.replace(/\*$/, "")), el("b", "", m ? m[1] : value));
+      if (m?.[2]) row.append(el("small", "", m[2].slice(1, -1)));
+      if (special) row.append(el("em", "", t("Special procedure: follow the steps in the manual.")));
+      row.onclick = () => loadT(page);
+      table.append(row);
+    });
+    box.append(el("h2", "", t("Tightening torques")), table);
+  }
+  if (quantities.length) {
+    box.append(el("h2", "", t("Quantities")));
+    quantities.forEach(q => { const d = el("div", "quantity"); d.append(el("strong", "", q.title), ...q.rows.map(r => el("span", "", r))); box.append(d); });
+  }
+  if (tools.size) {
+    const row = el("div", "outline");
+    tools.forEach((label, num) => { const b = el("button", "", label); b.onclick = () => showTool(num); row.append(b); });
+    box.append(el("h2", "", t("Special tools")), row);
+  }
+  $("content").replaceChildren(box);
+  mainEl.scrollTop = 0;
+}
+// A manual saved for offline use has no single pages, so fall back to its bundle.
+async function getPage(manual, id) {
+  try {
+    const res = await fetch(`manuals/${manual}/pages/${id}.html`);
+    if (res.ok) return await res.text();
+    if (res.status === 404) return null;
+  } catch {}
+  return (await loadBundle(manual))[id] ?? null;
 }
 function sectionParts(sec) {
   const i = sec.title.indexOf(" - ");
@@ -164,7 +295,10 @@ function openSection(code) {
 }
 function showStart() {
   const m = allManuals.find(x => x.id === curM), box = el("div", "start");
-  box.append(el("h1", "", "Swift " + m.name), el("p", "", `${m.count} procedures. Choose a chapter or search by part name or trouble code.`));
+  box.append(el("h1", "", "Swift " + m.name), el("p", "", t("{n} procedures. Choose a chapter or search by part name or trouble code.", { n: m.count })));
+  const jobs = el("div", "chapters jobs");
+  JOBS.forEach(j => { const b = el("button", "", t(j.name)); b.onclick = () => showJob(j); jobs.append(b); });
+  box.append(el("h2", "", t("Common jobs")), jobs);
   const recent = readList("swift_recent");
   if (recent.length) {
     const grid = el("div", "chapters");
@@ -175,7 +309,7 @@ function showStart() {
       b.onclick = () => openEntry(x);
       grid.append(b);
     });
-    box.append(el("h2", "", "Recently opened"), grid);
+    box.append(el("h2", "", t("Recently opened")), grid);
   }
   const grid = el("div", "chapters");
   curToc.forEach(sec => {
@@ -184,7 +318,7 @@ function showStart() {
     b.onclick = () => openSection(code);
     grid.append(b);
   });
-  box.append(el("h2", "", "Chapters"), grid);
+  box.append(el("h2", "", t("Chapters")), grid);
   $("content").replaceChildren(box);
   $("pageHead").hidden = $("pager").hidden = true;
   document.title = `${m.name} - Suzuki Swift Service Manual`;
@@ -198,10 +332,10 @@ function showChrome(topic) {
   $("crumb").replaceChildren(b);
   showSaved();
   const all = curToc.flatMap(x => x.topics), i = all.indexOf(topic);
-  $("pager").replaceChildren(...[["prev", "Previous", all[i - 1]], ["next", "Next", all[i + 1]]].filter(x => x[2]).map(([cls, label, t]) => {
+  $("pager").replaceChildren(...[["prev", "Previous", all[i - 1]], ["next", "Next", all[i + 1]]].filter(x => x[2]).map(([cls, label, topic]) => {
     const p = el("button", cls);
-    p.append(el("small", "", label), t.title);
-    p.onclick = () => loadT(t.id);
+    p.append(el("small", "", t(label)), topic.title);
+    p.onclick = () => loadT(topic.id);
     return p;
   }));
   document.title = `${topic.title} - Suzuki Swift`;
@@ -213,6 +347,8 @@ async function loadT(tid, nav = "push", scrollY = 0) {
   const c = document.getElementById("content");
   const samePage = cleanId === pageId(curT) && c.querySelector(".servinfo");
   curT = tid;
+  curJob = "";
+  window.CSS?.highlights?.delete("found");
   setUrl(nav);
   document.querySelectorAll(".tbtn.active").forEach(x => x.classList.remove("active"));
   const targetBtn = document.querySelector(`#sb .tbtn[data-id="${cleanId}"]`);
@@ -227,9 +363,10 @@ async function loadT(tid, nav = "push", scrollY = 0) {
   if (topic) remember(topic);
   if (topic) document.getElementById("btn3d").href = `torque-3d.html?m=${curM}&t=${cleanId}&q=` + encodeURIComponent(topic.title.split(" ")[0]);
   if (!samePage) {
-    c.innerHTML = "<p>Loading...</p>";
-    const res = await fetch(`manuals/${curM}/pages/${cleanId}.html`);
-    const html = res.ok ? await res.text() : `<div class="message">This procedure (${cleanId}) is not in this manual. Use the contents or search to find it.</div>`;
+    c.innerHTML = `<p>${t("Loading...")}</p>`;
+    let html;
+    try { html = await getPage(curM, cleanId) ?? `<div class="message">${t("This procedure ({id}) is not in this manual. Use the contents or search to find it.", { id: cleanId.replace(/[^\w-]/g, "") })}</div>`; }
+    catch { html = `<div class="message">${t("This page did not load. Check your connection, or save the manual for offline use when you are back online.")}</div>`; }
     if (seq !== loadSeq) return;
     // Build off-document so the browser never tries to start the Flash plugin.
     const tpl = document.createElement("template");
@@ -268,7 +405,7 @@ function diagram(src) {
   if (still) {
     const im = document.createElement("img");
     im.src = still;
-    im.alt = "Diagram " + still.split("/").pop();
+    im.alt = t("Diagram {name}", { name: still.split("/").pop() });
     return im;
   }
   const box = document.createElement("div");
@@ -296,7 +433,7 @@ async function mountFlash(box, src) {
     await player.ruffle().load({ url: src });
   } catch (e) {
     console.error(e);
-    box.textContent = "This diagram could not be displayed (" + src.split("/").pop() + ").";
+    box.textContent = t("This diagram could not be displayed ({name}).", { name: src.split("/").pop() });
   }
 }
 // The factory markup is flat; add the few wrappers the layout needs. Wording is never changed.
@@ -318,7 +455,7 @@ function tidyPage(root) {
     const holder = a.parentElement, pic = holder.previousElementSibling?.querySelector(".diagram, img");
     if (!pic) return;
     a.className = "plate";
-    a.setAttribute("aria-label", "Enlarge drawing");
+    a.setAttribute("aria-label", t("Enlarge drawing"));
     pic.replaceWith(a);
     a.replaceChildren(pic);
     if (!holder.textContent.trim() && !holder.children.length) holder.remove();
@@ -383,7 +520,7 @@ function setZoom(on) {
 window.expandImage = function(rawSrc) {
   const pic = diagram(rawSrc);
   pic.classList.add("full");
-  openModal("Drawing " + rawSrc.split("/").pop().replace(/\.\w+$/, ""), pic);
+  openModal(t("Drawing {name}", { name: rawSrc.split("/").pop().replace(/\.\w+$/, "") }), pic);
 };
 // Precautions that apply to a procedure: its own sub-section, its section, then section 00.
 // In the 7 chars after the manual id, chars 1-3 are the sub-section and char 4 is "0" for precautions.
@@ -403,8 +540,77 @@ window.showPrexns = function(tid) {
       box.appendChild(b);
     });
   });
-  openModal("Precautions", box, true);
+  openModal(t("Precautions"), box, true);
 };
+// Saving a manual for use without internet. The service worker (sw.js) serves the saved copies.
+let saving = null;
+const absolute = path => new URL(path, location.href).href;
+async function savedState(manual) {
+  const c = await caches.open("swift-manuals");
+  return { text: !!await c.match(absolute(bundlePath(manual))), drawings: !!await c.match(absolute(`manuals/${manual}/drawings-saved`)) };
+}
+// Every picture a manual's pages use, after swapping Flash drawings for their JPG.
+async function drawingsOf(manual) {
+  const found = new Set();
+  Object.values(await loadBundle(manual)).forEach(html => (html.match(/[\w./-]+\.(?:swf|jpe?g|png|gif)\b/gi) || []).forEach(raw => {
+    const src = raw.replace(/^manuals\/[^/]+\/symbol\//i, "assets/symbol/");
+    if (src.startsWith("assets/")) found.add(/\.swf$/i.test(src) && jpgFor(src) || resolveAsset(src));
+  }));
+  return [...found];
+}
+async function saveOffline(manual, withDrawings) {
+  const job = saving = { manual, done: 0, all: 0, stop: false, failed: 0 };
+  try {
+    const c = await caches.open("swift-manuals");
+    await navigator.storage?.persist?.();
+    await c.addAll([bundlePath(manual), `manuals/${manual}/toc.json`, `manuals/aen${manual.slice(3)}/toc.json`].filter((x, i, a) => a.indexOf(x) === i));
+    if (withDrawings) {
+      const list = await drawingsOf(manual);
+      job.all = list.length;
+      const next = async () => {
+        while (list.length && !job.stop) {
+          const url = list.pop();
+          try { if (!await c.match(absolute(url))) await c.add(url); } catch { job.failed++; }
+          job.done++;
+          if (job.done % 20 === 0) drawOffline();
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, next));
+      if (!job.failed && !job.stop) await c.put(absolute(`manuals/${manual}/drawings-saved`), new Response("yes"));
+    }
+  } catch { job.failed++; }
+  saving = null;
+  drawOffline(job.failed > 0);
+}
+async function removeOffline(manual) {
+  const c = await caches.open("swift-manuals"), used = new Set();
+  // Manuals share drawings, so keep those another saved manual still needs.
+  for (const m of allManuals) if (m.id !== manual && (await savedState(m.id)).drawings) (await drawingsOf(m.id)).forEach(d => used.add(d));
+  if ((await savedState(manual)).text) await Promise.all((await drawingsOf(manual)).filter(d => !used.has(d)).map(d => c.delete(absolute(d))));
+  await Promise.all([bundlePath(manual), `manuals/${manual}/drawings-saved`, `manuals/${manual}/toc.json`].map(p => c.delete(absolute(p))));
+  drawOffline();
+}
+async function drawOffline(failed) {
+  const box = $("offlineBody"), manual = curM;
+  if (!("caches" in window) || !("serviceWorker" in navigator)) return box.replaceChildren(el("p", "", t("This browser cannot save manuals for offline use.")));
+  if (saving) {
+    const bar = el("progress"), stop = el("button", "btn", t("Stop"));
+    bar.max = saving.all || 1;
+    if (saving.all) bar.value = saving.done;
+    stop.onclick = () => { if (saving) saving.stop = true; };
+    return box.replaceChildren(el("p", "", saving.all ? t("Saving {done} of {all}", saving) : t("Loading...")), bar, stop);
+  }
+  const state = await savedState(manual);
+  if (manual !== curM || saving) return;
+  const button = (label, cls, act) => { const b = el("button", "btn " + cls, t(label)); b.onclick = act; return b; };
+  const start = all => () => { saveOffline(manual, all); drawOffline(); };
+  box.replaceChildren(el("p", "", t(state.drawings ? "Text and drawings saved." : state.text ? "Text saved. Drawings need internet." : "Works without internet, saved in this browser.")));
+  if (failed) box.append(el("p", "warn", t("Not everything was saved. Check your connection and free space, then try again.")));
+  if (!state.text) box.append(button("Text only (under 1 MB)", "", start(false)));
+  if (!state.drawings) box.append(button("Text and drawings (about 160 MB)", "primary", start(true)));
+  if (state.text) box.append(button("Remove from this device", "", () => removeOffline(manual)));
+}
+$("offline").ontoggle = () => { if ($("offline").open) drawOffline(); };
 const vinEl = $("vinBox");
 vinEl.value = localStorage.getItem("suzuki_vin") || "";
 vinEl.oninput = () => localStorage.setItem("suzuki_vin", vinEl.value.trim());
@@ -425,8 +631,8 @@ window.xref = id => loadT(id);
 // Tool drawings are filed under the tool number, with the "TT" prefix.
 window.showTool = num => {
   const src = `assets/image/TOOL/TT${num}.jpg`;
-  if (imgMap[src.toLowerCase()]) { expandImage(src); $("modalTitle").textContent = "Special tool " + num; }
-  else openModal("Special tool " + num, el("p", "empty", "The manual has no drawing for this tool."), true);
+  if (imgMap[src.toLowerCase()]) { expandImage(src); $("modalTitle").textContent = t("Special tool {name}", { name: num }); }
+  else openModal(t("Special tool {name}", { name: num }), el("p", "empty", t("The manual has no drawing for this tool.")), true);
 };
 $("modal").addEventListener("close", () => $("modalBody").replaceChildren());
 $("modal").addEventListener("click", e => { if (e.target === $("modal")) closeModal(); });
@@ -443,9 +649,9 @@ $("themeBtn").onclick = () => {
   localStorage.setItem("swift_theme", next);
 };
 document.querySelectorAll(".tab").forEach(t => { t.onclick = () => setMode(t.dataset.mode); });
-document.addEventListener("click", e => { if (!$("parts").contains(e.target)) $("parts").open = false; });
+document.addEventListener("click", e => { ["parts", "offline"].forEach(id => { if (e.target.isConnected && !$(id).contains(e.target)) $(id).open = false; }); });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") { toggleNav(false); $("parts").open = false; }
+  if (e.key === "Escape") { toggleNav(false); $("parts").open = $("offline").open = false; }
   if (e.key === "/" && !$("modal").open && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
     e.preventDefault();
     toggleNav(true);
@@ -454,12 +660,13 @@ document.addEventListener("keydown", e => {
 });
 window.addEventListener("popstate", e => {
   closeModal();
-  const p = new URLSearchParams(location.search), m = allManuals.find(x => x.id === p.get("m")), t = p.get("t");
+  const p = new URLSearchParams(location.search), m = allManuals.find(x => x.id === p.get("m")), tid = p.get("t");
   if (!m) return;
+  curJob = p.get("job") || "";
   if (m.id !== curM) {
     document.getElementById("langSel").value = m.lang;
-    updateModels(m.lang, m.id, t, "none");
-  } else if (t) loadT(t, "none", e.state?.y || 0);
+    updateModels(m.lang, m.id, tid, "none");
+  } else if (tid) loadT(tid, "none", e.state?.y || 0);
   else loadM(m.id, "", "none");
 });
 $("qBox").oninput = render;

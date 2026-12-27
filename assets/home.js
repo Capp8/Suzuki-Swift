@@ -15,14 +15,14 @@ function edition(code) {
 function draw() {
   const lang = $("langPick").value, picked = $("enginePick").value.slice(3) || "ap70a";
   const list = Object.keys(ENGINES).map(code => ({ code, m: edition(code) })).filter(x => x.m);
-  $("enginePick").replaceChildren(...list.map(({ code, m }) => new Option(`${ENGINES[code].name}, ${ENGINES[code].detail}`, m.id, false, code === picked)));
+  $("enginePick").replaceChildren(...list.map(({ code, m }) => new Option(`${ENGINES[code].name}, ${t(ENGINES[code].detail)}`, m.id, false, code === picked)));
   $("modelGrid").replaceChildren(...list.map(({ code, m }) => {
     const a = document.createElement("a"), info = ENGINES[code];
     a.href = "reader.html?m=" + m.id;
     const add = (tag, text) => a.appendChild(document.createElement(tag)).textContent = text;
     add("strong", info.name);
-    add("span", info.detail);
-    add("small", `${info.code}, ${m.count} procedures` + (m.lang === lang ? "" : ", in English"));
+    add("span", t(info.detail));
+    add("small", `${info.code}, ${t("{n} procedures", { n: m.count })}` + (m.lang === lang ? "" : t(", in English")));
     return a;
   }));
   showEdition();
@@ -30,6 +30,12 @@ function draw() {
 function showEdition() {
   const m = manuals.find(x => x.id === $("enginePick").value);
   $("edition").hidden = !m || m.lang === $("langPick").value;
+  $("jobs").replaceChildren(...JOBS.map(j => {
+    const a = document.createElement("a");
+    a.href = `reader.html?m=${m ? m.id : "aenap70a"}&job=${j.id}`;
+    a.textContent = t(j.name);
+    return a;
+  }));
 }
 function drawRecent() {
   let list = [];
@@ -49,7 +55,7 @@ async function start() {
   const langs = new Map(manuals.map(m => [m.lang, m.langName]));
   $("langPick").replaceChildren(...[...langs].map(([code, name]) => new Option(name, code)));
   const saved = localStorage.getItem("swift_lang");
-  $("langPick").value = langs.has(saved) ? saved : "en";
+  $("langPick").value = langs.has(saved) ? saved : UI_LANG;
   $("langPick").onchange = () => { localStorage.setItem("swift_lang", $("langPick").value); draw(); };
   $("enginePick").onchange = showEdition;
   draw();
